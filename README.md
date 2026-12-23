@@ -84,12 +84,18 @@ chmod +x install.sh
 # 重新生成 README 中的两张界面示意图（离线渲染，不启动守护进程、不抓全局按键）
 /usr/bin/python3 tools/render_previews.py
 
+# 为 GitHub 账号下所有非 fork 仓库的 README 统一添加老派字符画头部
+# （需 gh CLI 已登录；已有头部自动跳过；无 README 自动创建）
+/usr/bin/python3 tools/add_ascii_headers.py [GitHub 用户名]
+
 # 静态检查
 ruff check .
 mypy winv
 ```
 
 `tools/render_previews.py` 内置 6 类互不重复的样例数据（终端命令、网页链接、富文本 HTML+RTF、图片、多文件、短信验证码），并顺带承担界面回归截图职责。
+
+`tools/add_ascii_headers.py` 通过 GitHub Contents API 直改各仓库默认分支，字符画统一取自本仓库 README 顶部，保证全账号风格一致。
 
 ## 快捷键
 
@@ -141,7 +147,8 @@ winv-clipboard/
 │   ├── test_logic.py       # 采集状态机逻辑测试（假剪贴板模拟故障）
 │   └── test_roundtrip.py   # 真实剪贴板往返集成测试
 ├── tools/
-│   └── render_previews.py  # 离线渲染两种界面示意图（README 配图）
+│   ├── render_previews.py   # 离线渲染两种界面示意图（README 配图）
+│   └── add_ascii_headers.py # 批量为 GitHub 仓库 README 添加老派字符画头部
 └── assets/
     ├── preview.png         # Win10 原生精简版示意（380×560）
     └── preview-enhanced.png # 增强版示意（648×440）
