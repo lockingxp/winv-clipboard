@@ -1,0 +1,29 @@
+# Win10风格剪贴板 for KYLIN —— 静态分析基线
+# 运行时目标：银河麒麟 V10 系统 /usr/bin/python3 3.8 + GTK3（零第三方依赖）
+
+[tool.ruff]
+target-version = "py38"
+line-length = 100
+exclude = ["assets"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S", "C4", "UP", "ARG", "SIM", "I", "RUF"]
+ignore = [
+    "E501",       # 中文注释与长字面量
+    "E402",       # PyGObject 要求 gi.require_version() 先于 gi.repository 导入
+    "RUF001", "RUF002", "RUF003",  # 中文正文/注释/字符串中的全角标点
+    "UP009",      # 保留 UTF-8 编码声明以兼容旧环境
+    "UP031",      # 保留 % 格式化（Python 3.8 兼容）
+    "ARG001", "ARG002", "ARG005",  # GTK/X11 回调签名固定，部分参数未使用
+    "S110", "SIM105",  # 后台监听线程静默容错，避免异常终止常驻进程
+]
+
+[tool.mypy]
+# 本机 mypy 要求 >=3.10；源码语法仍以 Python 3.8 为准（见 tests/test_core.py 兼容校验）
+python_version = "3.10"
+ignore_missing_imports = true
+follow_imports = "silent"
+warn_unused_ignores = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
