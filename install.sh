@@ -42,16 +42,6 @@ do_install() {
     check_deps
     mkdir -p "$AUTOSTART_DIR" "$APPS_DIR"
     local exec_line="Exec=${PY} ${ROOT_DIR}/winv/main.py"
-    cat > "$DESKTOP_FILE" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Win10风格剪贴板 for KYLIN
-Comment=Windows 10 style clipboard history for UKUI/Kylin
-${exec_line}
-X-GNOME-Autostart-enabled=true
-X-UKUI-AutoRestart=true
-NoDisplay=true
-EOF
     cat > "$MENU_FILE" <<EOF
 [Desktop Entry]
 Type=Application
@@ -62,14 +52,32 @@ Terminal=false
 Categories=Utility;
 EOF
     echo "== 已安装 =="
-    echo "自启动项: ${DESKTOP_FILE}"
     echo "菜单项:   ${MENU_FILE}"
+    # 登录自启：优先 systemd --user（崩溃/被杀后 2 秒自动拉起，保证热键常驻）
+    if command -v systemctl >/dev/null 2>&1 && \
+       "$PY" "${ROOT_DIR}/winv/main.py" --install-service; then
+        rm -f "$DESKTOP_FILE"
+        echo "自启动项: systemd --user 服务 winv-clipboard.service（自动重启保活）"
+    else
+        cat > "$DESKTOP_FILE" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Win10风格剪贴板 for KYLIN
+Comment=Windows 10 style clipboard history for UKUI/Kylin
+${exec_line}
+X-GNOME-Autostart-enabled=true
+X-UKUI-AutoRestart=true
+NoDisplay=true
+EOF
+        echo "自启动项: ${DESKTOP_FILE}"
+    fi
     echo "立即启动: ${PY} ${ROOT_DIR}/winv/main.py"
-    echo "唤出面板: Win+V（首次需注销/重启或手动启动一次）"
+    echo "唤出面板: Win+V（热键由本进程抢占，守护进程常驻即可用）"
 }
 
 do_uninstall() {
     pkill -f "${ROOT_DIR}/winv/main.py" 2>/dev/null || true
+    "$PY" "${ROOT_DIR}/winv/main.py" --uninstall-service 2>/dev/null || true
     rm -f "$DESKTOP_FILE" "$MENU_FILE"
     echo "已移除自启动与菜单项"
     if [ "${1:-}" = "--purge" ]; then

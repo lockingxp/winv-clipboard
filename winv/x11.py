@@ -16,6 +16,7 @@ import ctypes
 import ctypes.util
 import threading
 import time
+from typing import List
 
 _x11 = ctypes.CDLL("libX11.so.6")
 _xfixes = ctypes.CDLL("libXfixes.so.3")
@@ -53,6 +54,9 @@ AnyModifier = 1 << 15
 # XFixes 常量
 XFixesSelectionNotify = 0
 XFixesSelectionNotifyMask = 1 << 0
+
+# X 协议错误码
+BadAccess = 10  # 资源/按键已被其它客户端占用（XGrabKey 抢占失败时抛出）
 
 # XEvent 联合体在 64 位平台为 192 字节（long pad[24]）
 class XEvent(ctypes.Structure):
@@ -94,14 +98,20 @@ XButtonEvent = XKeyEvent
 
 
 class XErrorEvent(ctypes.Structure):
+    """X11 错误事件。
+
+    字段顺序必须与 Xproto.h 完全一致：type / display / resourceid / serial /
+    error_code / request_code / minor_code。error_code 位于偏移 32，
+    写错顺序会读到 serial 而非错误码（曾导致 BadAccess 判定失真）。
+    """
     _fields_ = [
         ("type", ctypes.c_int),
         ("display", Display),
+        ("resourceid", XID),
         ("serial", ctypes.c_ulong),
         ("error_code", ctypes.c_ubyte),
         ("request_code", ctypes.c_ubyte),
         ("minor_code", ctypes.c_ubyte),
-        ("resourceid", XID),
     ]
 
 
@@ -183,11 +193,27 @@ _xfixes.XFixesSelectSelectionInput.argtypes = [Display, Window, Atom, ctypes.c_u
 _xtst.XTestFakeKeyEvent.restype = Status
 _xtst.XTestFakeKeyEvent.argtypes = [Display, ctypes.c_uint, Bool, ctypes.c_ulong]
 
+
 # 多线程 Xlib 必须初始化线程支持，且须在任何 XOpenDisplay 之前
 _x11.XInitThreads()
 
+# 全局 X 错误记录：模块级错误处理器不再静默吞掉错误，
+# 否则 XGrabKey 抢占失败（BadAccess）等异步错误完全不可见。
+_x11_errors: List[int] = []
+
+
+def _record_x11_error(_dpy, err):
+    """全局 X 错误处理器：记录错误码（保留最近 32 条）后返回。"""
+    try:
+        _x11_errors.append(int(err.contents.error_code))
+        del _x11_errors[:-32]
+    except Exception:  # pragma: no cover - 处理器本身不允许抛异常
+        pass
+    return 0
+
+
 # 保持回调存活
-_error_handler_ref = ErrorHandler(lambda d, e: 0)
+_error_handler_ref = ErrorHandler(_record_x11_error)
 _x11.XSetErrorHandler(_error_handler_ref)
 
 # 修饰键名映射
@@ -224,6 +250,68 @@ def format_hotkey(mods, keysym):
         names.append("Win")
     names.append(keysym.upper() if len(keysym) == 1 else keysym)
     return "+".join(names)
+
+
+def grab_hotkey(dpy, root, keycode, mods_list):
+    """抢占一组 (keycode, modifiers) 组合。
+
+    返回 (成功集合, 被占用集合)。
+
+    注意：libX11 的 ``XGrabKey`` **恒返回 1**，不能用返回值判定成败；
+    组合被其它客户端抢占时只会异步抛出 BadAccess(error_code=10)。
+    因此这里逐个组合 grab + XSync，并用临时错误处理器捕获 BadAccess 判定占用。
+    """
+    captured = []
+
+    def _handler(_dpy, err):
+        captured.append(int(err.contents.error_code))
+        return 0
+
+    handler = ErrorHandler(_handler)
+    ok_mods, busy_mods = set(), set()
+    _x11.XSetErrorHandler(handler)
+    try:
+        for m in mods_list:
+            captured.clear()
+            _x11.XGrabKey(dpy, keycode, m, root, True, GrabModeAsync, GrabModeAsync)
+            _x11.XSync(dpy, False)
+            if BadAccess in captured:
+                busy_mods.add(m)
+            else:
+                ok_mods.add(m)
+    finally:
+        _x11.XSetErrorHandler(_error_handler_ref)
+    return ok_mods, busy_mods
+
+
+def probe_grabbed(dpy, root, keycode, mods_list):
+    """探测组合是否已被**其它客户端**抢占（不改变既有 grab 状态）。
+
+    返回被占用的组合集合：尝试 grab 一次，成功说明空闲并立刻 ungrab
+    （仅解除本次探测自己的抓取）；BadAccess 说明已被别的客户端占用。
+    """
+    captured = []
+
+    def _handler(_dpy, err):
+        captured.append(int(err.contents.error_code))
+        return 0
+
+    handler = ErrorHandler(_handler)
+    busy = set()
+    _x11.XSetErrorHandler(handler)
+    try:
+        for m in mods_list:
+            captured.clear()
+            _x11.XGrabKey(dpy, keycode, m, root, False, GrabModeAsync, GrabModeAsync)
+            _x11.XSync(dpy, False)
+            if BadAccess in captured:
+                busy.add(m)
+            else:
+                _x11.XUngrabKey(dpy, keycode, m, root)
+                _x11.XSync(dpy, False)
+    finally:
+        _x11.XSetErrorHandler(_error_handler_ref)
+    return busy
 
 
 def _get_xfixes_event_base(dpy):
@@ -350,12 +438,16 @@ class X11Listener:
     """
 
     def __init__(self, hotkey="Super+V", on_hotkey=None, on_selection_change=None,
-                 on_outside_click=None, on_error=None):
+                 on_outside_click=None, on_error=None, desktop_owner=False):
         self.hotkey = hotkey
         self.on_hotkey = on_hotkey
         self.on_selection_change = on_selection_change
         self.on_outside_click = on_outside_click
         self.on_error = on_error
+        # 是否存在桌面级（ukui-settings-daemon）绑定：存在时热键由桌面抢占，
+        # 本进程只负责被桌面拉起，不重复抢占（重复抢占会触发 BadAccess）
+        self.desktop_owner = desktop_owner
+        self.hotkey_by_desktop = False
         self._stop = threading.Event()
         self._threads = []
         self.grab_ok = False
@@ -400,10 +492,22 @@ class X11Listener:
         self.start()
 
     def _hotkey_loop(self):
+        """全局热键监听（XGrabKey 被动抓取）。
+
+        注意 X11 语义：同一 (keycode, modifiers) 组合只允许一个客户端 grab。
+        当桌面的 ukui-settings-daemon 已接管该组合（冷启动模式）时，
+        本进程不再重复抢占，唤出请求改由桌面动作 -> SIGUSR1 通道送达。
+        """
+        self._grab_loop()
+
+    # ---------- XGrabKey 兜底 ----------
+
+    def _grab_loop(self):
         dpy = _x11.XOpenDisplay(None)
         if not dpy:
             self.grab_error = "无法连接 X 显示"
             return
+        grabbed = False
         try:
             root = _x11.XDefaultRootWindow(dpy)
             mods, keysym = parse_hotkey(self.hotkey)
@@ -412,15 +516,26 @@ class X11Listener:
                 self.grab_error = "无法解析按键: %s" % keysym
                 return
             grab_mods = {mods, mods | LockMask, mods | Mod2Mask, mods | LockMask | Mod2Mask}
-            failed = 0
-            for m in grab_mods:
-                rc = _x11.XGrabKey(dpy, keycode, m, root, True, GrabModeAsync, GrabModeAsync)
-                if rc == 0:  # XGrabKey 成功返回 1，失败返回 0
-                    failed += 1
-            _x11.XFlush(dpy)
-            if failed == len(grab_mods):
-                self.grab_error = "热键 %s 已被其他程序占用（如 UKUI 智能剪切板），可通过托盘图标唤出" % self.hotkey
+
+            # 桌面级接管（冷启动路径）：桌面会话常驻并替我们抢占按键。
+            # 此时本进程不重复抢占，唤出请求走「桌面动作 -> SIGUSR1」通道。
+            if self.desktop_owner:
+                deadline = time.time() + 8
+                while time.time() < deadline and not self._stop.is_set():
+                    if probe_grabbed(dpy, root, keycode, grab_mods):
+                        self.hotkey_by_desktop = True
+                        self.grab_ok = True
+                        self.grab_error = ""
+                        return
+                    time.sleep(0.5)
+
+            ok_mods, _busy_mods = grab_hotkey(dpy, root, keycode, grab_mods)
+            if not ok_mods:
+                self.grab_error = (
+                    "热键 %s 已被其他程序占用（如 UKUI 智能剪切板），"
+                    "可在设置中更换热键，或通过托盘图标唤出" % self.hotkey)
                 return
+            grabbed = True
             self.grab_ok = True
             self.grab_error = ""
             ev = XEvent()
@@ -437,12 +552,13 @@ class X11Listener:
             self.grab_error = str(exc)
             self._report_error("全局热键监听异常", exc)
         finally:
-            with contextlib.suppress(Exception):
-                mods, keysym = parse_hotkey(self.hotkey)
-                keycode = _x11.XKeysymToKeycode(dpy, _x11.XStringToKeysym(keysym.encode("utf-8")))
-                for m in {mods, mods | LockMask, mods | Mod2Mask, mods | LockMask | Mod2Mask}:
-                    _x11.XUngrabKey(dpy, keycode, m, root)
-                _x11.XFlush(dpy)
+            if grabbed:
+                with contextlib.suppress(Exception):
+                    mods, keysym = parse_hotkey(self.hotkey)
+                    keycode = _x11.XKeysymToKeycode(dpy, _x11.XStringToKeysym(keysym.encode("utf-8")))
+                    for m in {mods, mods | LockMask, mods | Mod2Mask, mods | LockMask | Mod2Mask}:
+                        _x11.XUngrabKey(dpy, keycode, m, root)
+                    _x11.XFlush(dpy)
             _x11.XCloseDisplay(dpy)
 
     def _selection_loop(self):

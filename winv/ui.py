@@ -153,10 +153,8 @@ SVG_PIN_FILLED = """<svg xmlns="http://www.w3.org/2000/svg" width="16" height="1
 SVG_CLOSE = """<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
 <path d="M4 4 L12 12 M12 4 L4 12" stroke="{color}" stroke-width="1.5" stroke-linecap="round"/></svg>"""
 
-SVG_GEAR = """<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-<circle cx="8" cy="8" r="2.4" fill="none" stroke="{color}" stroke-width="1.2"/>
-<path d="M8 1.5 L8 3 M8 13 L8 14.5 M1.5 8 L3 8 M13 8 L14.5 8 M3.4 3.4 L4.5 4.5 M11.5 11.5 L12.6 12.6 M12.6 3.4 L11.5 4.5 M4.5 11.5 L3.4 12.6"
- stroke="{color}" stroke-width="1.2" stroke-linecap="round"/></svg>"""
+SVG_GEAR = """<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
+<path fill="{color}" fill-rule="evenodd" d="M19.43 12.98c.04-.32.07-.65.07-.98s-.03-.66-.08-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.37-.31-.6-.22l-2.49 1c-.52-.4-1.07-.73-1.68-.98l-.38-2.65C14.46 2.18 14.25 2 14 2h-4c-.25 0-.46.18-.5.42l-.38 2.65c-.61.25-1.17.59-1.68.98l-2.49-1c-.23-.09-.48 0-.6.22l-2 3.46c-.13.22-.07.49.12.64l2.11 1.65c-.05.32-.08.66-.08.98s.03.66.08.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.12.22.37.31.6.22l2.49-1c.52.4 1.07.73 1.68.98l.38 2.65c.05.24.26.42.5.42h4c.25 0 .46-.18.5-.42l.38-2.65c.61-.25 1.17-.58 1.68-.98l2.49 1c.23.09.48 0 .6-.22l2-3.46c.12-.22.07-.49-.12-.64l-2.1-1.65zM12 15.5c-1.93 0-3.5-1.57-3.5-3.5s1.57-3.5 3.5-3.5 3.5 1.57 3.5 3.5-1.57 3.5-3.5 3.5z"/></svg>"""
 
 SVG_CLIPBOARD = """<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
 <rect x="5" y="5" width="22" height="24" rx="2.5" fill="{bg}" stroke="{fg}" stroke-width="1.8"/>
@@ -223,6 +221,37 @@ def make_thumbnail(item):
         return path
     except Exception:
         return ""
+
+
+# 两种样式的缩略图展示框（宽, 高）：精简版行内小图 / 增强版卡片大图
+THUMB_BOX_NATIVE = (72, 44)
+THUMB_BOX_ENHANCED = (168, 54)
+
+
+def load_thumbnail_image(item, box):
+    """统一缩略图加载：等比缩放至目标框内并居中显示。
+
+    两种样式共用本函数，保证缩略图表现一致：
+    1. 始终按目标框等比缩放（Gtk.Image.new_from_file 会按原图尺寸加载，
+       大图会被裁切，看起来"没有缩略图"）；
+    2. 固定 size_request，避免原图尺寸撑高行/卡片（FlowBox 均质布局会
+       把整列拉到同一高度，导致面板溢出）；
+    3. 水平垂直居中，与精简版原有的左对齐行为统一。
+    """
+    if not (item.get("kind") == "image" and item.get("image")):
+        return None
+    thumb = make_thumbnail(item)
+    if not thumb or not os.path.exists(thumb):
+        return None
+    try:
+        pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(thumb, box[0], box[1], True)
+    except Exception:
+        return None
+    img = Gtk.Image.new_from_pixbuf(pix)
+    img.set_size_request(box[0], box[1])
+    img.set_halign(Gtk.Align.CENTER)
+    img.set_valign(Gtk.Align.CENTER)
+    return img
 
 
 def apply_css():
@@ -440,14 +469,9 @@ class ClipboardPanel(Gtk.Window):
         # 左侧：图片缩略图 / 文件图标（缩略图等比压至 72x44：
         # Gtk.Image 的最小尺寸受原图约束，会撑大整行，而 FlowBox
         # 均质布局会连带把所有行撑到同一高度，导致面板溢出）
-        if item["kind"] == "image" and item.get("image"):
-            thumb = make_thumbnail(item)
-            if thumb and os.path.exists(thumb):
-                pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(thumb, 72, 44, True)
-                img = Gtk.Image.new_from_pixbuf(pix)
-                img.set_size_request(72, 44)
-                img.set_valign(Gtk.Align.CENTER)
-                row.pack_start(img, False, False, 0)
+        thumb_img = load_thumbnail_image(item, THUMB_BOX_NATIVE)
+        if thumb_img is not None:
+            row.pack_start(thumb_img, False, False, 0)
         elif item["kind"] == "file":
             icon = svg_icon(SVG_FILE, 22)
             if icon:
@@ -534,14 +558,15 @@ class ClipboardPanel(Gtk.Window):
         actions.pack_start(del_btn, False, False, 0)
 
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        if item["kind"] == "image" and item.get("image"):
-            thumb = make_thumbnail(item)
-            if thumb and os.path.exists(thumb):
-                body.pack_start(Gtk.Image.new_from_file(thumb), True, True, 0)
-            else:
-                lb = Gtk.Label(label="[图片]", xalign=0)
-                lb.get_style_context().add_class("card-text")
-                body.pack_start(lb, True, True, 0)
+        # 图片条目：与精简版共用同一缩略图加载函数（等比缩放 + 居中 + 定尺寸），
+        # 避免按原图尺寸加载导致大图被卡片裁切、看起来"没有缩略图"
+        thumb_img = load_thumbnail_image(item, THUMB_BOX_ENHANCED)
+        if thumb_img is not None:
+            body.pack_start(thumb_img, True, True, 0)
+        elif item["kind"] == "image":
+            lb = Gtk.Label(label="[图片]", xalign=0.5)
+            lb.get_style_context().add_class("card-text")
+            body.pack_start(lb, True, True, 0)
         else:
             summary = item.get("summary") or ""
             if item["kind"] == "file" and item.get("files"):
@@ -728,13 +753,19 @@ class SettingsWindow(Gtk.Window):
         self.config = controller.config
         self.set_title("剪贴板设置")
         self.set_default_size(440, 520)
+        # 固定窗口尺寸：内容放进可滚动容器，避免选项增多把窗口撑高
+        self.set_size_request(440, 520)
         self.set_resizable(False)
         self.set_border_width(16)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.connect("destroy", lambda w: self.controller.on_settings_closed())
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
-        self.add(box)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_shadow_type(Gtk.ShadowType.NONE)
+        self.add(scroller)
+        scroller.add(box)
 
         def heading(text):
             label = Gtk.Label(label=text, xalign=0)
@@ -768,6 +799,21 @@ class SettingsWindow(Gtk.Window):
         self.hotkey_entry = Gtk.Entry()
         self.hotkey_entry.set_text(self.config.get("hotkey"))
         row("全局快捷键", self.hotkey_entry)
+
+        self.desktop_hotkey_check = Gtk.CheckButton(
+            label="由桌面会话接管热键（实验性）")
+        self.desktop_hotkey_check.set_tooltip_text(
+            "把 Win+V 登记到 UKUI 桌面快捷键，由桌面常驻进程抢占按键。\n"
+            "本机实测：桌面只占用按键、不派发动作，登记后反而会导致热键无响应，"
+            "故默认关闭。")
+        self.desktop_hotkey_check.set_active(self.config.get("hotkey_desktop"))
+        box.pack_start(self.desktop_hotkey_check, False, False, 2)
+
+        _owned, _desc = self.controller.desktop_hotkey_state()
+        self.hotkey_state_label = Gtk.Label(label="当前：%s" % _desc, xalign=0)
+        self.hotkey_state_label.set_line_wrap(True)
+        self.hotkey_state_label.get_style_context().add_class("card-meta")
+        box.pack_start(self.hotkey_state_label, False, False, 4)
 
         self.max_spin = Gtk.SpinButton.new_with_range(1, 500, 1)
         self.max_spin.set_value(self.config.get("max_items"))
@@ -859,6 +905,7 @@ class SettingsWindow(Gtk.Window):
         self.config.update({
             "style": "enhanced" if self.radio_enhanced.get_active() else "win10",
             "hotkey": hotkey,
+            "hotkey_desktop": self.desktop_hotkey_check.get_active(),
             "max_items": int(self.max_spin.get_value()),
             "persist": self.radio_persist.get_active(),
             "privacy_mode": self.radio_privacy.get_active(),

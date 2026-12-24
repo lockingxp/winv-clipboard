@@ -14,6 +14,7 @@ CACHE_DIR = os.path.expanduser("~/.cache/%s" % APP_NAME)
 
 DEFAULTS = {
     "hotkey": "Super+V",          # 全局热键（XGrabKey 解析）
+    "hotkey_desktop": False,      # 由桌面会话接管热键（实验性：本机实测桌面不派发动作，默认关闭）
     "style": "win10",             # 界面样式：win10（原生精简）/ enhanced（增强版）
     "max_items": 50,              # 历史上限
     "merge_ms": 80,               # 连续重复复制合并窗口（毫秒）
