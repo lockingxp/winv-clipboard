@@ -79,7 +79,7 @@ class TestStore(unittest.TestCase):
         """全部清除（keep_pinned=True）删除未固定条目后重复制同样必须重新入库。"""
         self.store.add(self._payload("清除后复制"))
         self.store.clear(keep_pinned=True)
-        i, a = self.store.add(self._payload("清除后复制"))
+        _i, a = self.store.add(self._payload("清除后复制"))
         self.assertEqual(a, "added")
         self.assertEqual(len(self.store.list_items()), 1)
 
