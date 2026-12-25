@@ -130,11 +130,15 @@ class HistoryStore:
             return (None, "ignored")
         fp = self.fingerprint(payload)
         now = time.time()
-        if fp == self._last_fingerprint and (now - self._last_ts) * 1000 <= self.config.get("merge_ms"):
-            row = self.conn.execute("SELECT id FROM items WHERE fingerprint=?", (fp,)).fetchone()
-            return (row["id"] if row else None, "duplicate")
-
         row = self.conn.execute("SELECT id FROM items WHERE fingerprint=?", (fp,)).fetchone()
+        if row is None:
+            # 指纹对应的行已不存在（单条删除/清除后被重新复制）：
+            # 必须当作新内容插入，否则会命中下面的 duplicate 分支却不刷新 UI，
+            # 造成"复制了新东西但不显示"（delete_item 不重置 _last_fingerprint）
+            self._last_fingerprint, self._last_ts = fp, now
+        elif fp == self._last_fingerprint and (now - self._last_ts) * 1000 <= self.config.get("merge_ms"):
+            return (row["id"], "duplicate")
+
         if row:
             # 内容已存在于历史中：不重复插入；按需刷新排序（不改动固定标记）
             if allow_reorder:
