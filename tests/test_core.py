@@ -62,6 +62,27 @@ class TestStore(unittest.TestCase):
         self.assertEqual(i1, i2)
         self.assertEqual(len(self.store.list_items()), 1)
 
+    def test_recopy_after_delete_is_added(self):
+        """删除条目后重新复制相同内容必须重新入库（回归：_last_fingerprint 残留
+        导致返回 duplicate、UI 不刷新，用户看到"复制了新内容但不显示"）。"""
+        i1, a1 = self.store.add(self._payload("重新复制"))
+        self.assertEqual(a1, "added")
+        self.assertTrue(self.store.delete_item(i1))
+        i2, a2 = self.store.add(self._payload("重新复制"))
+        self.assertEqual(a2, "added")
+        self.assertNotEqual(i2, i1)
+        self.assertEqual([x["summary"] for x in self.store.list_items()], ["重新复制"])
+        # 正常去重/合并行为不受影响
+        self.assertEqual(self.store.add(self._payload("重新复制"))[1], "duplicate")
+
+    def test_recopy_after_clear_is_added(self):
+        """全部清除（keep_pinned=True）删除未固定条目后重复制同样必须重新入库。"""
+        self.store.add(self._payload("清除后复制"))
+        self.store.clear(keep_pinned=True)
+        i, a = self.store.add(self._payload("清除后复制"))
+        self.assertEqual(a, "added")
+        self.assertEqual(len(self.store.list_items()), 1)
+
     def test_pin_order_and_clear(self):
         i1, _ = self.store.add(self._payload("A"))
         _, _ = self.store.add(self._payload("B"))
