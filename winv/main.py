@@ -37,6 +37,7 @@ from .store import HistoryStore
 from .ui import ClipboardPanel, SettingsWindow, TrayIcon, apply_css
 
 APP_ID = "cn.kylin.winvclipboard"
+WM_CLASS = "winv-clipboard"  # 与 desktop 的 StartupWMClass 一致，避免任务栏齿轮/图标分裂
 AUTOSTART_PATH = os.path.expanduser("~/.config/autostart/winv-clipboard.desktop")
 SYSTEMD_UNIT_DIR = os.path.expanduser("~/.config/systemd/user")
 SERVICE_NAME = "winv-clipboard.service"
@@ -87,7 +88,7 @@ def _autostart_desktop():
         "Icon=winv-clipboard\n"
         "StartupWMClass=%s\n"
         "X-GNOME-Autostart-enabled=true\n"
-        "NoDisplay=true\n" % (script, APP_ID)
+        "NoDisplay=true\n" % (script, WM_CLASS)
     )
 
 
@@ -626,6 +627,9 @@ def main(argv=None):
             return 0
         show_on_start = False
 
+    # 锁定 X11 WM_CLASS 为 winv-clipboard（否则 Gtk.Application 用 argv[0] 的
+    # basename "main.py"，导致 desktop 的 StartupWMClass 无法匹配运行实例）
+    GLib.set_prgname(WM_CLASS)
     app = Gtk.Application(application_id=APP_ID)
     controller = {"obj": None}
 

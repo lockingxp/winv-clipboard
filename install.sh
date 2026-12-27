@@ -49,7 +49,7 @@ Name=Win10风格剪贴板 for KYLIN
 Comment=Windows 10 style clipboard history
 ${exec_line}
 Icon=winv-clipboard
-StartupWMClass=cn.kylin.winvclipboard
+StartupWMClass=winv-clipboard
 Terminal=false
 Categories=Utility;
 EOF
@@ -68,7 +68,7 @@ Name=Win10风格剪贴板 for KYLIN
 Comment=Windows 10 style clipboard history for UKUI/Kylin
 ${exec_line}
 Icon=winv-clipboard
-StartupWMClass=cn.kylin.winvclipboard
+StartupWMClass=winv-clipboard
 X-GNOME-Autostart-enabled=true
 X-UKUI-AutoRestart=true
 NoDisplay=true
