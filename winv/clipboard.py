@@ -158,6 +158,7 @@ class ClipboardMonitor:
         self._busy = False
         self._awaiting_targets = False  # 已发起 request_targets 但回调未返回
         self._watchdog_id = 0
+        self._poll_id = 0  # 主动内容轮询 GLib source id
 
     def _report_error(self, context, exc):
         if self.on_error:
@@ -177,14 +178,36 @@ class ClipboardMonitor:
             GLib.source_remove(self._debounce_id)
         self._debounce_id = GLib.timeout_add(70, self._do_capture)
 
-    def capture_now(self, source_app="", title=""):
-        """同步发起一次采集（须在 GTK 主线程调用），返回 True 表示已发起。"""
+    def start_polling(self):
+        """启动主动内容轮询：兼容 UKUI 剪贴板代理长期持有固定 owner（owner 不变时复制仍入库）。"""
+        self.stop_polling()
+        delay = max(500, int(self.config.get("poll_ms") or 3000))
+        self._poll_id = GLib.timeout_add(delay, self._poll_fire)
+
+    def stop_polling(self):
+        if self._poll_id:
+            GLib.source_remove(self._poll_id)
+            self._poll_id = 0
+
+    def _poll_fire(self):
+        self._poll_id = 0
+        if not self._busy:
+            self.capture_now(poll=True)
+        delay = max(500, int(self.config.get("poll_ms") or 3000))
+        self._poll_id = GLib.timeout_add(delay, self._poll_fire)
+        return False
+
+    def capture_now(self, source_app="", title="", poll=False):
+        """同步发起一次采集（须在 GTK 主线程调用），返回 True 表示已发起。
+
+        poll=True 表示主动轮询触发：相同内容不刷新排序，避免轮询抖动历史顺序。
+        """
         if self._busy:
             return False
         self._busy = True
         self._awaiting_targets = True
         try:
-            self.clipboard.request_targets(self._on_targets, (source_app, title))
+            self.clipboard.request_targets(self._on_targets, (source_app, title, poll))
         except Exception as exc:
             self._busy = False
             self._awaiting_targets = False
@@ -221,7 +244,11 @@ class ClipboardMonitor:
         if self._watchdog_id:
             GLib.source_remove(self._watchdog_id)
             self._watchdog_id = 0
-        source_app, title = user_data or ("", "")
+        ud = user_data or ("", "", False)
+        if len(ud) == 2:
+            source_app, title, poll = ud[0], ud[1], False
+        else:
+            source_app, title, poll = ud
         avail = [_atom_name(a) for a in (targets or []) if _atom_name(a)]
         # 动态发现全部内容格式（含 WPS/Office 的 RTF、Qt/OOo 私有格式），
         # 仅排除 X11 协商控制目标；保留所有原始字节以便粘回时原样声明。
@@ -271,7 +298,7 @@ class ClipboardMonitor:
             if (self._self_write_fp and time.time() - self._self_write_ts < 2.0
                     and self.store.fingerprint(payload) == self._self_write_fp):
                 return
-            item_id, action = self.store.add(payload)
+            item_id, action = self.store.add(payload, allow_reorder=not poll)
             if self.on_capture:
                 self.on_capture(item_id, action, payload)
 

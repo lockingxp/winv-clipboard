@@ -84,8 +84,10 @@ def _autostart_desktop():
         "Name=Win10风格剪贴板 for KYLIN\n"
         "Comment=Windows 10 style clipboard history for UKUI/Kylin\n"
         "Exec=/usr/bin/python3 %s\n"
+        "Icon=winv-clipboard\n"
+        "StartupWMClass=%s\n"
         "X-GNOME-Autostart-enabled=true\n"
-        "NoDisplay=true\n" % script
+        "NoDisplay=true\n" % (script, APP_ID)
     )
 
 
@@ -282,9 +284,12 @@ class WinVController:
                 _notify("Win10风格剪贴板 for KYLIN", self.listener.grab_error)
         # 采集启动时系统剪贴板已有内容
         GLib.timeout_add(400, lambda: (self.monitor.capture_now(), False)[1])
+        # 主动内容轮询：兼容 UKUI 剪贴板代理固定 owner（对齐 Rust 复刻版）
+        self.monitor.start_polling()
         return self
 
     def stop(self):
+        self.monitor.stop_polling()
         self.listener.stop()
         if self.control_server:
             self.control_server.stop()

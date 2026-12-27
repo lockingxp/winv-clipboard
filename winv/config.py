@@ -36,6 +36,7 @@ DEFAULTS = {
     "notify": True,               # 热键冲突等桌面通知
     "show_on_start": False,
     "watchdog_ms": 3200,          # 采集看门狗：属主无响应时强制释放 _busy 的时限
+    "poll_ms": 3000,              # 主动内容轮询周期：兼容 UKUI 剪贴板代理固定 owner
 }
 
 

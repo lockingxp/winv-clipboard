@@ -68,8 +68,15 @@ def summarize(item, max_len=160):
     text = item.get("text") or ""
     files = item.get("files") or []
     if kind == "file" and files:
-        names = [os.path.basename(u.replace("file://", "").rstrip("/")) for u in files]
+        # 与 Rust 复刻版一致：路径同时兼容 POSIX '/' 与 Windows '\\' 分隔符
+        names = [
+            os.path.basename(
+                u.replace("file://", "").rstrip("/\\").replace("\\", "/")
+            )
+            for u in files
+        ]
         return ", ".join(names)[:max_len]
+    # link 类型直接使用完整 URL 预览（由 text 提供，不取文件名）
     if not text and item.get("html"):
         import re
         raw = item["html"].decode("utf-8", "replace")

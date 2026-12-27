@@ -3,8 +3,10 @@
 """Windows 10 Win+V 原生风格 GTK3 界面（精简版）。
 
 仅保留 Win10 原生元素：标题栏「剪贴板」+「全部清除」、
-三列圆角卡片网格、图钉/删除、空状态。功能按钮置于卡片右上角常显，
-避免悬浮显隐竞态导致点击失效。设置窗口提供三选一互斥的历史策略。
+单列灰底行 / 三列圆角卡片网格、图钉/删除、空状态。操作区（图钉 + ×）
+仅在条目悬停时显示；已固定条目非悬停时常显右上角蓝色实心图钉标志，
+未悬停保留等宽占位以避免布局抖动。条目级 enter/leave 事件过滤
+INFERIOR 通知，规避子控件间移动导致的显隐竞态。设置窗口提供三选一互斥的历史策略。
 """
 
 import contextlib
@@ -75,7 +77,9 @@ CSS = """
 }
 .card-btn:hover { background-color: #e6f2fc; }
 .card-btn.pinned { background-color: #cce8ff; }
-/* 操作按钮（图钉 + ×）常显于卡片右上角，固定项图钉高亮 */
+/* 悬停操作区：图钉 + × 仅悬停显示；已固定条目非悬停时常显右上角蓝色实心图钉 */
+.actions-slot { background: transparent; }
+.pin-indicator { background: transparent; }
 .card-item.pinned .pin-btn { background-color: #cce8ff; }
 /* Win10 原生：单列灰底圆角行 */
 .row-item {
@@ -489,7 +493,8 @@ class ClipboardPanel(Gtk.Window):
                           GLib.markup_escape_text(summary))
         row.pack_start(lb, True, True, 0)
 
-        # 右侧：图钉 + 叉号（常显，避免悬浮显隐竞态；固定项图钉高亮）
+        # 右侧：图钉 + 叉号仅悬停显示；已固定条目非悬停时常显右上角蓝色实心图钉，
+        # 定宽占位避免悬停切换导致布局抖动
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         actions.set_valign(Gtk.Align.CENTER)
         pin_btn = Gtk.Button()
@@ -514,7 +519,12 @@ class ClipboardPanel(Gtk.Window):
         del_btn.connect("button-press-event", lambda w, e, eb=ebox: self._mark_action(eb))
         del_btn.connect("clicked", lambda b, i=item: self._on_delete_item(i))
         actions.pack_start(del_btn, False, False, 0)
-        row.pack_start(actions, False, False, 0)
+
+        indicator = (self._icon_image(SVG_PIN_FILLED, 13, "#0078d7")
+                     if item["pinned"] else None)
+        slot = self._make_actions_slot(actions, indicator, 46, 22)
+        row.pack_start(slot, False, False, 0)
+        self._bind_hover_actions(ebox, actions, indicator)
 
         ebox.item = item
         return self._wrap_child(ebox)
@@ -596,7 +606,11 @@ class ClipboardPanel(Gtk.Window):
             )
             meta.get_style_context().add_class("card-meta")
             header.pack_start(meta, True, True, 0)
-            header.pack_start(actions, False, False, 0)
+            indicator = (self._icon_image(SVG_PIN_FILLED, 13, "#0078d7")
+                         if item["pinned"] else None)
+            slot = self._make_actions_slot(actions, indicator, 41, 20)
+            header.pack_start(slot, False, False, 0)
+            self._bind_hover_actions(ebox, actions, indicator)
             card.pack_start(header, False, False, 0)
             card.pack_start(body, True, True, 0)
             footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -620,6 +634,48 @@ class ClipboardPanel(Gtk.Window):
         return child
 
     # ---------- 交互 ----------
+
+    @staticmethod
+    def _make_actions_slot(actions, indicator, width, height):
+        """定宽操作区容器：悬停时放图钉+×，非悬停时等宽占位或常显蓝色图钉。"""
+        slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        slot.get_style_context().add_class("actions-slot")
+        slot.set_size_request(width, height)
+        slot.set_halign(Gtk.Align.END)
+        slot.set_valign(Gtk.Align.CENTER)
+        slot.pack_start(actions, False, False, 0)
+        if indicator is not None:
+            indicator.set_halign(Gtk.Align.END)
+            indicator.set_valign(Gtk.Align.CENTER)
+            indicator.get_style_context().add_class("pin-indicator")
+            slot.pack_start(indicator, False, False, 0)
+        return slot
+
+    @staticmethod
+    def _bind_hover_actions(ebox, actions, indicator):
+        """条目级悬停显隐：仅响应真实边界穿越，忽略 INFERIOR 子控件事件避免抖动。"""
+        def on_enter(widget, event):
+            if event.detail == Gdk.NotifyType.INFERIOR:
+                return False
+            actions.set_visible(True)
+            if indicator is not None:
+                indicator.set_visible(False)
+            return False
+
+        def on_leave(widget, event):
+            if event.detail == Gdk.NotifyType.INFERIOR:
+                return False
+            actions.set_visible(False)
+            if indicator is not None:
+                indicator.set_visible(True)
+            return False
+
+        ebox.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        ebox.connect("enter-notify-event", on_enter)
+        ebox.connect("leave-notify-event", on_leave)
+        actions.set_visible(False)
+        if indicator is not None:
+            indicator.set_visible(True)
 
     @staticmethod
     def _mark_action(ebox):

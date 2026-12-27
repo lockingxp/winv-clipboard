@@ -27,6 +27,21 @@ class TestConfig(unittest.TestCase):
             self.assertTrue(cfg2.get("privacy_mode"))
             self.assertEqual(cfg2.get("exclude_apps"), ["firefox", "chromium"])
             self.assertEqual(len(DEFAULTS), len(cfg2.as_dict()))
+            self.assertEqual(cfg2.get("poll_ms"), 3000)
+
+
+    def test_summary_link_and_mixed_path_separators(self):
+        # 链接直接使用完整 URL 预览
+        self.assertEqual(
+            summarize({"kind": "link", "text": "https://example.com/a/b?x=1"}),
+            "https://example.com/a/b?x=1",
+        )
+        # 文件路径同时兼容 POSIX '/' 与 Windows '\\'
+        files = ["file:///home/user/a.txt", "file:///C:/Users/john/C:\\docs\\b.png"]
+        self.assertEqual(
+            summarize({"kind": "file", "files": files}),
+            "a.txt, b.png",
+        )
 
 
 class TestX11Hotkey(unittest.TestCase):
