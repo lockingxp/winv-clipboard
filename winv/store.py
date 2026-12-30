@@ -135,6 +135,16 @@ class HistoryStore:
         """
         if self.config.get("privacy_mode"):
             return (None, "ignored")
+        # 空内容不入库：避免采集到空 target 时产生只有图钉/叉号的空白条目
+        has_content = (
+            bool((payload.get("text") or "").strip())
+            or bool(payload.get("html"))
+            or bool(payload.get("image"))
+            or bool(payload.get("files"))
+            or any(bool(v) for v in (payload.get("targets") or {}).values())
+        )
+        if not has_content:
+            return (None, "ignored")
         fp = self.fingerprint(payload)
         now = time.time()
         row = self.conn.execute("SELECT id FROM items WHERE fingerprint=?", (fp,)).fetchone()

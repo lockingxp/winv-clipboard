@@ -433,6 +433,14 @@ class ClipboardPanel(Gtk.Window):
             )
         else:
             self.items = self.store.list_items()
+        # 防御历史库残留的空内容条目：summary 为空且无图片/文件时跳过，
+        # 避免渲染出只有图钉/叉号的灰底空白行
+        self.items = [
+            it for it in self.items
+            if (it.get("summary") or "").strip()
+            or it.get("kind") == "image"
+            or it.get("files")
+        ]
         for child in self.flow.get_children():
             self.flow.remove(child)
 
@@ -443,6 +451,8 @@ class ClipboardPanel(Gtk.Window):
                 self.flow.add(self._make_card(item, idx))
             self.stack.set_visible_child_name("list")
             self.flow.show_all()
+            # show_all() 会覆盖悬停显隐初始态：重放「操作区隐藏 + 固定图钉常显」
+            self._apply_all_hover_initial()
 
         if self.enhanced:
             status = "共 %d 项 · 已固定 %d 项" % (stats["total"], stats["pinned"])
@@ -453,6 +463,13 @@ class ClipboardPanel(Gtk.Window):
                 self.status_left.get_style_context().remove_class("status-warn")
             self.status_left.set_label(status)
 
+    def _apply_all_hover_initial(self):
+        for child in self.flow.get_children():
+            ebox = child.get_child()
+            fn = getattr(ebox, "_apply_hover_initial", None)
+            if fn is not None:
+                fn()
+
     def _make_card(self, item, idx=0):
         if self.enhanced:
             return self._make_enhanced_card(item, idx)
@@ -461,20 +478,23 @@ class ClipboardPanel(Gtk.Window):
     def _make_native_row(self, item):
         """Win10 原生条目：单列灰底圆角行，左侧缩略图/图标，中间两行文本，右侧图钉+叉号。"""
         ebox = Gtk.EventBox()
+        ebox.set_size_request(-1, 70)  # 对齐 Rust native_row .height(70.0)
         ebox.get_style_context().add_class("row-item")
         if item["pinned"]:
             ebox.get_style_context().add_class("pinned")
         ebox.connect("button-press-event", self._on_card_click, item)
 
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10,
-                      margin_left=12, margin_right=10, margin_top=8, margin_bottom=8)
+                      margin_left=12, margin_right=10)
+        row.set_size_request(-1, 70)
         ebox.add(row)
 
         # 左侧：图片缩略图 / 文件图标（缩略图等比压至 72x44：
-        # Gtk.Image 的最小尺寸受原图约束，会撑大整行，而 FlowBox
-        # 均质布局会连带把所有行撑到同一高度，导致面板溢出）
+        # Gtk.Image 的最小尺寸受原图约束，会撑大整行；行固定 70px 并
+        # 关闭 FlowBox 均质布局，避免缩略图把整行连带撑高）
         thumb_img = load_thumbnail_image(item, THUMB_BOX_NATIVE)
         if thumb_img is not None:
+            thumb_img.set_valign(Gtk.Align.CENTER)
             row.pack_start(thumb_img, False, False, 0)
         elif item["kind"] == "file":
             icon = svg_icon(SVG_FILE, 22)
@@ -630,6 +650,10 @@ class ClipboardPanel(Gtk.Window):
     @staticmethod
     def _wrap_child(widget):
         child = Gtk.FlowBoxChild()
+        # 默认 FlowBox 会把单行子项纵向拉伸填满整个可用高度（约 490px），
+        # 导致灰底条目变成大色块；START 对齐让行保持自然高度（精简版 70px）
+        child.set_valign(Gtk.Align.START)
+        child.set_halign(Gtk.Align.FILL)
         child.add(widget)
         return child
 
@@ -653,7 +677,16 @@ class ClipboardPanel(Gtk.Window):
 
     @staticmethod
     def _bind_hover_actions(ebox, actions, indicator):
-        """条目级悬停显隐：仅响应真实边界穿越，忽略 INFERIOR 子控件事件避免抖动。"""
+        """条目级悬停显隐：仅响应真实边界穿越，忽略 INFERIOR 子控件事件避免抖动。
+
+        show_all() 会把 actions 重新置为可见，因此把「默认隐藏操作区、
+        固定条目常显图钉」的初始态挂到 ebox，供 refresh 的 show_all() 后重放。
+        """
+        def apply_initial():
+            actions.set_visible(False)
+            if indicator is not None:
+                indicator.set_visible(True)
+
         def on_enter(widget, event):
             if event.detail == Gdk.NotifyType.INFERIOR:
                 return False
@@ -665,17 +698,14 @@ class ClipboardPanel(Gtk.Window):
         def on_leave(widget, event):
             if event.detail == Gdk.NotifyType.INFERIOR:
                 return False
-            actions.set_visible(False)
-            if indicator is not None:
-                indicator.set_visible(True)
+            apply_initial()
             return False
 
         ebox.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
         ebox.connect("enter-notify-event", on_enter)
         ebox.connect("leave-notify-event", on_leave)
-        actions.set_visible(False)
-        if indicator is not None:
-            indicator.set_visible(True)
+        ebox._apply_hover_initial = apply_initial
+        apply_initial()
 
     @staticmethod
     def _mark_action(ebox):
@@ -785,6 +815,7 @@ class ClipboardPanel(Gtk.Window):
         self.move(x, y)
         self.show_all()
         self.refresh()
+        self._apply_all_hover_initial()
         self._suppress_focus_out = True
         self.present()
         self.grab_focus()

@@ -290,6 +290,17 @@ class ClipboardMonitor:
                     if isinstance(val, bytes) and total > cap:
                         total -= len(val)
                         payload["targets"].pop(name, None)
+            # 空内容不入历史：所有 target 被过滤或读取为空时，避免渲染出
+            # 只有图钉/叉号的灰底空白条目（对齐 Rust store_captured 的 data.is_empty()）
+            has_content = (
+                bool((payload.get("text") or "").strip())
+                or bool(payload.get("html"))
+                or bool(payload.get("image"))
+                or bool(payload.get("files"))
+                or any(bool(v) for v in (payload.get("targets") or {}).values())
+            )
+            if not has_content:
+                return
             payload["kind"] = classify(payload)
             if is_excluded(payload["source_app"], self.config.get("exclude_apps")):
                 return
